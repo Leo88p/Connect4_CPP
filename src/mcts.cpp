@@ -13,14 +13,14 @@ namespace Connect4 {
         std::fill(probs.begin(), probs.end(), 0.0f);
     }
 
-    MCTS::MCTS(float c_puct, float dirichlet_alpha, float dirichlet_epsilon, float virtual_loss, int tree_size)
+    MCTS::MCTS(float c_puct, float dirichlet_alpha, float dirichlet_epsilon, float virtual_loss)
         : c_puct_(c_puct), dirichlet_alpha(dirichlet_alpha), dirichlet_epsilon(dirichlet_epsilon),
         virtual_loss_(virtual_loss),
         tree_(&pool_resource_) { // Bind the map to the lock-free pool resource
         std::random_device rd;
         rng_.seed(rd());
         dirichlet_dist_ = std::gamma_distribution<float>(dirichlet_alpha, 1.0f);
-        tree_.reserve(tree_size);
+        tree_.reserve(10000);
     }
 
     void MCTS::clear() {

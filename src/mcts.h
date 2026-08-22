@@ -45,7 +45,7 @@ namespace Connect4 {
 
     class MCTS {
     public:
-        explicit MCTS(float c_puct = 1.0f, float dirichlet_alpha = 1.0f, float dirichlet_epsilon = 0.25f, float virtual_loss = 2.0f, int tree_size = 10000);
+        explicit MCTS(float c_puct = 1.0f, float dirichlet_alpha = 1.0f, float dirichlet_epsilon = 0.25f, float virtual_loss = 2.0f);
         virtual ~MCTS() = default;
         MCTS(const MCTS&) = delete;
         MCTS& operator=(const MCTS&) = delete;

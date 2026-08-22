@@ -143,74 +143,17 @@ Solver::Solver() : nodeCount{0} {
     columnOrder[i] = GAME_COLS / 2 + (1 - 2 * (i % 2)) * (i + 1) / 2; // example for WIDTH=7: columnOrder = {3, 4, 2, 5, 1, 6, 0}
 }
 
-int Solver::negamax_depth(const GameState& P, int alpha, int beta, int depth) {
-    nodeCount++;
-    if (P.canWinNext()) {
-        return depth;
-    }
-
-    uint64_t possible = P.possibleNonLosingMoves();
-    if (possible == 0) {
-        return -depth;
-    }
-
-    if (P.nbMoves() >= GAME_COLS * GAME_ROWS - 2) {
-        return 0;
-    }
-
-    if (depth <= 0) {
-        return UNKNOWN_MOVE;
-    }
-
-    MoveSorter moves;
-    for (int i = GAME_COLS; i--;) {
-        if (uint64_t move = possible & GameState::column_mask(columnOrder[i])) {
-            moves.add(move, P.moveScore(move));
-        }
-    }
-
-    int best_score = INVALID_MOVE;
-    while (uint64_t next = moves.getNext()) {
-        GameState P2(P);
-        P2.play(next); 
-        int score = -negamax_depth(P2, -beta, -alpha, depth - 1);
-
-        if (score > best_score) best_score = score;
-        if (score >= beta) return score;
-        if (score > alpha) alpha = score;
-    }
-
-    return best_score;
-}
-
-
-int Solver::solve_depth_limited(const GameState& P, int max_depth) {
-    if (P.canWinNext()) return max_depth;
-    if (max_depth <= 0) return UNKNOWN_MOVE;
-
-    return negamax_depth(P, -max_depth, max_depth, max_depth);
-}
-
 std::vector<int> Solver::analyze_depth(const GameState& P, int max_depth) {
-    std::vector<int> scores(GAME_COLS, Solver::INVALID_MOVE);
-
-    for (int col = 0; col < GAME_COLS; col++) {
-        if (P.canPlay(col)) {
-            if (P.isWinningMove(col)) {
-                scores[col] = max_depth;
-            }
-            else {
-                GameState P2(P);
-                P2.playCol(col);
-
-                int opp_score = solve_depth_limited(P2, max_depth - 1);
-                scores[col] = -opp_score;
-            }
+    auto scores = analyze(P);
+    int max_score = (GAME_COLS * GAME_ROWS - P.nbMoves()) / 2;
+    for (int i = 0; i < scores.size(); i++) {
+        if (scores[i] < max_score - max_depth && scores[i] >= 0 || 
+            scores[i] < 0 && scores[i] > -max_score + max_depth) {
+            scores[i] = UNKNOWN_MOVE;
         }
     }
     return scores;
 }
-
 
 } // namespace Connect4
 } // namespace GameSolver
