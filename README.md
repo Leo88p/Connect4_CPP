@@ -5,8 +5,7 @@ This is an implementation of AlphaZero for Connect 4 on C++. Connect 4 game mode
 * NVIDIA CUDA Toolkit 13.1
 * Python 3.11
 ## Throughput analysis
-<img width="500" height="300" alt="image" src="https://github.com/user-attachments/assets/37ea2cf1-0e38-47a6-a982-b68986ddf860" />
+<img width="1080" height="780" alt="Figure_1_eng" src="https://github.com/user-attachments/assets/07f7c4ae-b8f5-4644-895e-c852c4e11a8b" />
 
 ## Results
-<img width="500" height="300" alt="image" src="https://github.com/user-attachments/assets/6913c2e6-68d7-46eb-a7ef-d09487a8449c" />
-<img width="500" height="300" alt="image" src="https://github.com/user-attachments/assets/5a92b403-0324-4f56-996e-6f776baa16b0" />
+<img width="1200" height="700" alt="Figure_2_eng" src="https://github.com/user-attachments/assets/70caa4d0-3809-4df5-a0a8-ad79ffc040aa" />
