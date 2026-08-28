@@ -11,13 +11,13 @@
 #include <unordered_map>   // CRITICAL: Required for std::pmr::unordered_map
 #include <unordered_set> 
 
-#include "connect4_game.h"
 #include "model.h"
 #include "neural_worker.h"
 
-namespace Connect4 {
+namespace AlphaZero {
 
     // PMR-enabled helper struct to ensure internal vectors also use the fast allocator
+    template <typename GameState>
     struct BackupEntry {
         std::pmr::vector<GameState> states;
         std::pmr::vector<int> actions;
@@ -28,11 +28,12 @@ namespace Connect4 {
         }
     };
 
+    template <typename GameState>
     class MCTSNode {
     public:
-        std::array<int, GAME_COLS> visit_count = { 0 };
-        std::array<float, GAME_COLS> value = { 0.0f };
-        std::array<float, GAME_COLS> probs = { 0.0f };
+        std::array<int, GameState::NUM_ACTIONS> visit_count = { 0 };
+        std::array<float, GameState::NUM_ACTIONS> value = { 0.0f };
+        std::array<float, GameState::NUM_ACTIONS> probs = { 0.0f };
         float value_avg(int i) const {
             return visit_count[i] > 0 ? value[i] / visit_count[i] : 0;
         }
@@ -40,13 +41,26 @@ namespace Connect4 {
         MCTSNode() = default;
         MCTSNode(const MCTSNode& other) = default; // Use default copy constructor
 
-        virtual void reset();
+        void reset() {
+            std::fill(visit_count.begin(), visit_count.end(), 0);
+            std::fill(value.begin(), value.end(), 0.0f);
+            std::fill(probs.begin(), probs.end(), 0.0f);
+        };
     };
 
+    template <typename GameState>
     class MCTS {
     public:
-        explicit MCTS(float c_puct = 1.0f, float dirichlet_alpha = 1.0f, float dirichlet_epsilon = 0.25f, float virtual_loss = 2.0f);
-        virtual ~MCTS() = default;
+        explicit MCTS(float c_puct, float dirichlet_alpha, float dirichlet_epsilon, float virtual_loss)
+            : c_puct_(c_puct), dirichlet_alpha(dirichlet_alpha), dirichlet_epsilon(dirichlet_epsilon),
+            virtual_loss_(virtual_loss),
+            tree_(&pool_resource_) { // Bind the map to the lock-free pool resource
+            std::random_device rd;
+            rng_.seed(rd());
+            dirichlet_dist_ = std::gamma_distribution<float>(dirichlet_alpha, 1.0f);
+            tree_.reserve(10000);
+        }
+        ~MCTS() = default;
         MCTS(const MCTS&) = delete;
         MCTS& operator=(const MCTS&) = delete;
         MCTS(MCTS&&) = default;
@@ -54,30 +68,359 @@ namespace Connect4 {
 
         bool use_noise = true;
 
-        virtual void clear();
-        virtual size_t size() const;
+        void clear() {
+            tree_.clear();
+        }
+        size_t size() const {
+            return tree_.size();
+        };
 
-        virtual std::tuple<float, GameState, Player, std::pmr::vector<GameState>, std::pmr::vector<int>>
+        std::array<bool, GameState::NUM_ACTIONS> get_valid_mask(const GameState& state) const {
+            std::array<bool, GameState::NUM_ACTIONS> valid_mask{};
+            int valid_count = 0;
+            for (int col = 0; col < GameState::NUM_ACTIONS; ++col) {
+                valid_mask[col] = state.canPlayNonLosingMove(col);
+                if (valid_mask[col]) {
+                    valid_count++;
+                }
+            }
+            if (valid_count == 0) {
+                for (int col = 0; col < GameState::NUM_ACTIONS; ++col) {
+                    ;
+                    valid_mask[col] = state.canPlay(col);
+                }
+            }
+            return valid_mask;
+        }
+
+        std::tuple<float, GameState, Player, std::pmr::vector<GameState>, std::pmr::vector<int>>
             find_leaf(const GameState& root_state, Player player,
                 std::pmr::vector<std::pair<uint64_t, int>>* virtual_loss_path,
-                std::pmr::polymorphic_allocator<void> alloc);
+                std::pmr::polymorphic_allocator<void> alloc) {
 
-        virtual bool is_leaf(const GameState& state) const;
+            std::pmr::vector<GameState> states(alloc);
+            std::pmr::vector<int> actions(alloc);
+            GameState cur_state = root_state;
+            Player cur_player = player;
+            float value = std::numeric_limits<float>::quiet_NaN();
 
-        virtual void search_batch(int count, int batch_size, const GameState& state, Player player);
-        virtual void search_minibatch(int count, const GameState& state, Player player);
+            while (!is_leaf(cur_state)) {
+                states.push_back(cur_state);
+                uint64_t cur_key = cur_state.key();
 
-        virtual std::pair<std::array<float, GAME_COLS>, std::array<float, GAME_COLS>>
-            get_policy_value(const GameState& state, float tau = 1.0f) const;
+                const auto& node = tree_.at(cur_key);
 
-        NeuralWorker* neural_worker_ = nullptr;
-        void set_neural_worker(NeuralWorker* worker) { neural_worker_ = worker; }
-        std::array<bool, Connect4::GAME_COLS> get_valid_mask(const GameState& state) const;
+                float total_sqrt = std::sqrt(static_cast<float>(std::accumulate(
+                    node.visit_count.begin(), node.visit_count.end(), 0)) + 1.0f);
+
+                std::array<float, GameState::NUM_ACTIONS> score;
+                const auto& probs = node.probs;
+                const auto& counts = node.visit_count;
+                auto valid_mask = get_valid_mask(cur_state);
+
+                if (cur_state.key() == root_state.key() && use_noise) {
+                    for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                        score[i] = node.value_avg(i) + c_puct_ * ((1 - dirichlet_epsilon) * probs[i] + dirichlet_epsilon * dirichlet_noise[i]) *
+                            total_sqrt / (1.0f + static_cast<float>(counts[i]));
+                    }
+                }
+                else {
+                    for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                        score[i] = node.value_avg(i) + c_puct_ * probs[i] *
+                            total_sqrt / (1.0f + static_cast<float>(counts[i]));
+                    }
+                }
+
+                int best_action = -1;
+                float best_score = -std::numeric_limits<float>::infinity();
+
+                for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                    if (!valid_mask[i]) score[i] = -std::numeric_limits<float>::infinity();
+                    if (score[i] > best_score) {
+                        best_score = score[i];
+                        best_action = i;
+                    }
+                }
+
+                if (best_action == -1) {
+                    throw std::runtime_error("No valid moves found in MCTS");
+                }
+
+                actions.push_back(best_action);
+
+                if (virtual_loss_path != nullptr) {
+                    auto& mutable_node = tree_[cur_key];
+                    mutable_node.value[best_action] -= virtual_loss_;
+                    mutable_node.visit_count[best_action]++;
+                    virtual_loss_path->emplace_back(cur_key, best_action);
+                }
+
+                if (cur_state.isWinningMove(best_action)) {
+                    value = -1.0f;
+                    cur_state.playCol(best_action);
+                    return { value, cur_state, cur_player, std::move(states), std::move(actions) };
+                }
+
+                cur_state.playCol(best_action);
+                cur_player = static_cast<Player>(1 - static_cast<int>(cur_player));
+
+                if (cur_state.possible() == 0) {
+                    value = 0.0f;
+                    return { value, cur_state, cur_player, std::move(states), std::move(actions) };
+                }
+            }
+
+            return { std::numeric_limits<float>::quiet_NaN(), cur_state, cur_player,
+                     std::move(states), std::move(actions) };
+        }
+
+        bool is_leaf(const GameState& state) const {
+            uint64_t key = state.key();
+            return tree_.find(key) == tree_.end();
+        }
+
+        void search_batch(int count, int batch_size, const GameState& state,
+            Player player) {
+            if (use_noise) dirichlet_noise = generate_dirichlet_noise();
+            for (int i = 0; i < count; ++i) {
+                search_minibatch(batch_size, state, player);
+            }
+        }
+        void search_minibatch(int count, const GameState& state, Player player) {
+            alignas(64) std::byte temp_buffer[8196];
+            std::pmr::monotonic_buffer_resource mbr{ temp_buffer, sizeof(temp_buffer), std::pmr::new_delete_resource() };
+            std::pmr::polymorphic_allocator<void> alloc(&mbr);
+
+            // Track pending NN queries: state_key -> (leaf_state, player, backup_entries)
+            std::pmr::unordered_map<uint64_t, std::tuple<GameState, Player, std::pmr::vector<BackupEntry<GameState>>>> pending_queries{ alloc };
+
+            for (int i = 0; i < count; ++i) {
+                try {
+                    std::pmr::vector<std::pair<uint64_t, int>> virtual_loss_path{ alloc };
+
+                    auto [value, leaf_state, leaf_player, states, actions] =
+                        find_leaf(state, player, &virtual_loss_path, alloc);
+
+                    if (!std::isnan(value)) {
+                        // Terminal state: back up immediately
+
+                        // FIX 2: Decouple virtual loss reversion from the states loop.
+                        // Revert ALL virtual losses first (including the leaf node if it was added to the path).
+                        for (auto& [key, action] : virtual_loss_path) {
+                            if (tree_.find(key) != tree_.end()) {
+                                tree_[key].value[action] += virtual_loss_;
+                                tree_[key].visit_count[action]--;
+                            }
+                        }
+
+                        // Now back up the true terminal value
+                        float cur_value = -value;
+                        for (int j = static_cast<int>(states.size()) - 1; j >= 0; --j) {
+                            if (j < static_cast<int>(actions.size()) &&
+                                actions[j] >= 0 && actions[j] < GameState::NUM_ACTIONS) {
+
+                                uint64_t state_key = states[j].key();
+                                auto& node = tree_[state_key];
+
+                                node.visit_count[actions[j]]++;
+                                node.value[actions[j]] += cur_value;
+
+                                cur_value = -cur_value;
+                            }
+                        }
+                    }
+                    else {
+                        uint64_t leaf_key = leaf_state.key();
+
+                        // CRITICAL: Immediately add leaf to tree with default policy
+                        if (tree_.find(leaf_key) == tree_.end()) {
+                            MCTSNode<GameState> node;
+                            auto valid_mask = get_valid_mask(leaf_state);
+                            int validCount = std::count(valid_mask.begin(), valid_mask.end(), true);
+
+                            for (int j = 0; j < GameState::NUM_ACTIONS; ++j) {
+                                node.probs[j] = valid_mask[j] ? (1.0f / validCount) : 0.0f;
+                                node.visit_count[j] = 0;
+                                node.value[j] = 0.0f;
+                            }
+
+                            tree_[leaf_key] = std::move(node);
+                        }
+
+                        // Queue this leaf for NN evaluation (if not already queued)
+                        if (pending_queries.find(leaf_key) == pending_queries.end()) {
+                            pending_queries[leaf_key] = std::make_tuple(
+                                leaf_state, leaf_player, std::pmr::vector<BackupEntry<GameState>>{alloc}
+                            );
+                        }
+
+                        // Add backup entry to the pending query
+                        auto& [_, __, backups] = pending_queries[leaf_key];
+                        backups.emplace_back(alloc);
+                        auto& new_entry = backups.back();
+                        new_entry.states = std::move(states);
+                        new_entry.actions = std::move(actions);
+                        new_entry.virtual_loss_path = std::move(virtual_loss_path);
+                    }
+                }
+                catch (const std::exception& e) {
+                    std::cerr << "MCTS search error: " << e.what() << std::endl;
+                    continue;
+                }
+            }
+
+            // Now send all unique leaves to the neural network in one batch
+            if (!pending_queries.empty()) {
+                try {
+                    std::pmr::vector<std::future<std::pair<std::array<float, GameState::NUM_ACTIONS>, float>>> futures{ alloc };
+                    std::pmr::vector<uint64_t> query_keys{ alloc };
+                    futures.reserve(pending_queries.size());
+
+                    for (auto& [leaf_key, data] : pending_queries) {
+                        auto& [leaf_state, leaf_player, _] = data;
+                        if (neural_worker_) {
+                            futures.push_back(neural_worker_->submit_query(leaf_state, leaf_player));
+                        }
+                        query_keys.push_back(leaf_key);
+                    }
+
+                    // Process NN responses
+                    for (size_t i = 0; i < query_keys.size(); ++i) {
+                        uint64_t leaf_key = query_keys[i];
+                        auto& [leaf_state, leaf_player, backups] = pending_queries[leaf_key];
+
+                        std::array<float, GameState::NUM_ACTIONS> probs;
+                        float value;
+
+                        if (neural_worker_) {
+                            auto [probs_, value_] = futures[i].get();
+                            probs = probs_;
+                            value = value_;
+                        }
+                        else {
+                            // FIX 4: Fallback uniform policy now correctly counts ONLY valid moves
+                            auto valid_mask = get_valid_mask(leaf_state);
+                            int validCount = std::count(valid_mask.begin(), valid_mask.end(), true);
+
+                            for (int j = 0; j < GameState::NUM_ACTIONS; ++j) {
+                                probs[j] = valid_mask[j] ? (1.0f / validCount) : 0.0f;
+                            }
+                            value = 0.0f;
+                        }
+
+                        // Update the node with real NN values
+                        auto& node = tree_[leaf_key];
+                        auto valid_mask = get_valid_mask(leaf_state);
+                        int validCount = std::count(valid_mask.begin(), valid_mask.end(), true);
+
+                        for (int j = 0; j < GameState::NUM_ACTIONS; ++j) {
+                            node.probs[j] = valid_mask[j] ? probs[j] : 0.0f;
+                        }
+
+                        // Normalize probabilities
+                        float sum = std::accumulate(node.probs.begin(), node.probs.end(), 0.0f);
+                        if (sum > 1e-8f) {
+                            for (float& p : node.probs) p /= sum;
+                        }
+                        else {
+                            // FALLBACK: If NN policy is masked out entirely, fall back to uniform over valid moves
+                            int valid_count = std::count(valid_mask.begin(), valid_mask.end(), true);
+                            float uniform_prob = (valid_count > 0) ? (1.0f / valid_count) : 0.0f;
+                            for (int j = 0; j < GameState::NUM_ACTIONS; ++j) {
+                                node.probs[j] = valid_mask[j] ? uniform_prob : 0.0f;
+                            }
+                        }
+
+                        // Back up values through all backup entries for this leaf
+                        for (auto& entry : backups) {
+                            // FIX 6: Decouple virtual loss reversion from the backup loop.
+                            // Revert ALL virtual losses first, guaranteeing the leaf node is cleaned up.
+                            for (auto& [key, action] : entry.virtual_loss_path) {
+                                if (tree_.find(key) != tree_.end()) {
+                                    tree_[key].value[action] += virtual_loss_;
+                                    tree_[key].visit_count[action]--;
+                                }
+                            }
+
+                            // Now back up the true value
+                            float cur_value = -value;
+                            for (int j = static_cast<int>(entry.states.size()) - 1; j >= 0; --j) {
+                                if (j < static_cast<int>(entry.actions.size()) &&
+                                    entry.actions[j] >= 0 && entry.actions[j] < GameState::NUM_ACTIONS) {
+
+                                    uint64_t state_key = entry.states[j].key();
+                                    auto& backup_node = tree_[state_key];
+
+                                    backup_node.visit_count[entry.actions[j]]++;
+                                    backup_node.value[entry.actions[j]] += cur_value;
+
+                                    cur_value = -cur_value;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (const std::exception& e) {
+                    std::cerr << "Neural network expansion error: " << e.what() << std::endl;
+                    // Revert virtual loss on error
+                    for (auto& [leaf_key, data] : pending_queries) {
+                        auto& [_, __, backups] = data;
+                        for (auto& entry : backups) {
+                            for (auto& [key, action] : entry.virtual_loss_path) {
+                                if (tree_.find(key) != tree_.end()) {
+                                    tree_[key].value[action] += virtual_loss_;
+                                    tree_[key].visit_count[action]--;
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+
+        std::pair<std::array<float, GameState::NUM_ACTIONS>, std::array<float, GameState::NUM_ACTIONS>>
+            get_policy_value(const GameState& state, float tau) const {
+            uint64_t state_key = state.key();
+            const auto& node = tree_.at(state_key);
+
+            std::array<float, GameState::NUM_ACTIONS> probs;
+            std::array<float, GameState::NUM_ACTIONS> values;
+
+            if (tau == 0.0f) {
+                std::fill(probs.begin(), probs.end(), 0.0f);
+                int best_action = std::distance(node.visit_count.begin(),
+                    std::max_element(node.visit_count.begin(), node.visit_count.end()));
+                probs[best_action] = 1.0f;
+            }
+            else {
+                std::array<float, GameState::NUM_ACTIONS> counts_pow;
+                float sum = 0.0f;
+                for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                    counts_pow[i] = std::pow(static_cast<float>(node.visit_count[i]), 1.0f / tau);
+                    sum += counts_pow[i];
+                }
+                if (sum > 0.0f) {
+                    for (int i = 0; i < GameState::NUM_ACTIONS; ++i) probs[i] = counts_pow[i] / sum;
+                }
+                else {
+                    float uniform_prob = 1.0f / GameState::NUM_ACTIONS;
+                    std::fill(probs.begin(), probs.end(), uniform_prob);
+                }
+            }
+
+            for (int i = 0; i < GameState::NUM_ACTIONS; ++i) values[i] = node.value_avg(i);
+            return { probs, values };
+        }
+
+        NeuralWorker<GameState>* neural_worker_ = nullptr;
+        void set_neural_worker(NeuralWorker<GameState>* worker) { neural_worker_ = worker; }
+        
         void set_c_puct(float new_c_puct) { c_puct_ = new_c_puct; }
 
     protected:
         std::pmr::unsynchronized_pool_resource pool_resource_;
-        std::pmr::unordered_map<uint64_t, MCTSNode> tree_;
+        std::pmr::unordered_map<uint64_t, MCTSNode<GameState>> tree_;
         float c_puct_;
         float dirichlet_alpha;
         float dirichlet_epsilon;
@@ -86,7 +429,19 @@ namespace Connect4 {
         std::mt19937 rng_;
         std::gamma_distribution<float> dirichlet_dist_;
 
-        std::array<float, GAME_COLS> generate_dirichlet_noise();
-        std::array<float, GAME_COLS> dirichlet_noise;
+
+        std::array<float, GameState::NUM_ACTIONS> generate_dirichlet_noise() {
+            std::array<float, GameState::NUM_ACTIONS> noise;
+            float sum = 0.0f;
+            for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                noise[i] = dirichlet_dist_(rng_);
+                sum += noise[i];
+            }
+            if (sum > 0.0f) {
+                for (float& n : noise) n /= sum;
+            }
+            return noise;
+        }
+        std::array<float, GameState::NUM_ACTIONS> dirichlet_noise;
     };
 }

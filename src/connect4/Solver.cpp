@@ -20,8 +20,8 @@
 #include "Solver.hpp"
 #include "MoveSorter.hpp"
 
+namespace AlphaZero {
 namespace Connect4 {
-namespace GameSolver {
 
 /**
  * Reccursively score connect 4 position using negamax variant of alpha-beta algorithm.
@@ -42,18 +42,18 @@ int Solver::negamax(const GameState &P, int alpha, int beta) {
 
   uint64_t possible = P.possibleNonLosingMoves();
   if(possible == 0)     // if no possible non losing move, opponent wins next move
-    return -(GAME_COLS * GAME_ROWS - P.nbMoves()) / 2;
+    return -(GameState::GAME_COLS * GameState::GAME_ROWS - P.nbMoves()) / 2;
 
-  if(P.nbMoves() >= GAME_COLS * GAME_ROWS - 2) // check for draw game
+  if(P.nbMoves() >= GameState::GAME_COLS * GameState::GAME_ROWS - 2) // check for draw game
     return 0;
 
-  int min = -(GAME_COLS * GAME_ROWS - 2 - P.nbMoves()) / 2;	// lower bound of score as opponent cannot win next move
+  int min = -(GameState::GAME_COLS * GameState::GAME_ROWS - 2 - P.nbMoves()) / 2;	// lower bound of score as opponent cannot win next move
   if(alpha < min) {
     alpha = min;                     // there is no need to keep alpha below our max possible score.
     if(alpha >= beta) return alpha;  // prune the exploration if the [alpha;beta] window is empty.
   }
 
-  int max = (GAME_COLS * GAME_ROWS - 1 - P.nbMoves()) / 2;	// upper bound of our score as we cannot win immediately
+  int max = (GameState::GAME_COLS * GameState::GAME_ROWS - 1 - P.nbMoves()) / 2;	// upper bound of our score as we cannot win immediately
   if(beta > max) {
     beta = max;                     // there is no need to keep beta above our max possible score.
     if(alpha >= beta) return beta;  // prune the exploration if the [alpha;beta] window is empty.
@@ -61,14 +61,14 @@ int Solver::negamax(const GameState &P, int alpha, int beta) {
 
   const uint64_t key = P.key();
   if(int val = transTable.get(key)) {
-    if(val > MAX_SCORE - MIN_SCORE + 1) { // we have an lower bound
-      min = val + 2 * MIN_SCORE - MAX_SCORE - 2;
+    if(val > GameState::MAX_SCORE - GameState::MIN_SCORE + 1) { // we have an lower bound
+      min = val + 2 * GameState::MIN_SCORE - GameState::MAX_SCORE - 2;
       if(alpha < min) {
         alpha = min;                     // there is no need to keep beta above our max possible score.
         if(alpha >= beta) return alpha;  // prune the exploration if the [alpha;beta] window is empty.
       }
     } else { // we have an upper bound
-      max = val + MIN_SCORE - 1;
+      max = val + GameState::MIN_SCORE - 1;
       if(beta > max) {
         beta = max;                     // there is no need to keep beta above our max possible score.
         if(alpha >= beta) return beta;  // prune the exploration if the [alpha;beta] window is empty.
@@ -76,10 +76,10 @@ int Solver::negamax(const GameState &P, int alpha, int beta) {
     }
   }
 
-  if(int val = book.get(P)) return val + MIN_SCORE - 1; // look for solutions stored in opening book
+  if(int val = book.get(P)) return val + GameState::MIN_SCORE - 1; // look for solutions stored in opening book
 
   MoveSorter moves;
-  for(int i = GAME_COLS; i--;)
+  for(int i = GameState::GAME_COLS; i--;)
     if(uint64_t move = possible & GameState::column_mask(columnOrder[i]))
       moves.add(move, P.moveScore(move));
 
@@ -91,22 +91,22 @@ int Solver::negamax(const GameState &P, int alpha, int beta) {
     // no need to check for score worse than alpha (opponent's score worse better than -alpha)
 
     if(score >= beta) {
-      transTable.put(key, score + MAX_SCORE - 2 * MIN_SCORE + 2); // save the lower bound of the position
+      transTable.put(key, score + GameState::MAX_SCORE - 2 * GameState::MIN_SCORE + 2); // save the lower bound of the position
       return score;  // prune the exploration if we find a possible move better than what we were looking for.
     }
     if(score > alpha) alpha = score; // reduce the [alpha;beta] window for next exploration, as we only
     // need to search for a position that is better than the best so far.
   }
 
-  transTable.put(key, alpha - MIN_SCORE + 1); // save the upper bound of the position
+  transTable.put(key, alpha - GameState::MIN_SCORE + 1); // save the upper bound of the position
   return alpha;
 }
 
 int Solver::solve(const GameState &P, bool weak) {
   if(P.canWinNext()) // check if win in one move as the Negamax function does not support this case.
-    return (GAME_COLS * GAME_ROWS + 1 - P.nbMoves()) / 2;
-  int min = -(GAME_COLS * GAME_ROWS - P.nbMoves()) / 2;
-  int max = (GAME_COLS * GAME_ROWS + 1 - P.nbMoves()) / 2;
+    return (GameState::GAME_COLS * GameState::GAME_ROWS + 1 - P.nbMoves()) / 2;
+  int min = -(GameState::GAME_COLS * GameState::GAME_ROWS - P.nbMoves()) / 2;
+  int max = (GameState::GAME_COLS * GameState::GAME_ROWS + 1 - P.nbMoves()) / 2;
   if(weak) {
     min = -1;
     max = 1;
@@ -124,10 +124,10 @@ int Solver::solve(const GameState &P, bool weak) {
 }
 
 std::vector<int> Solver::analyze(const GameState &P, bool weak) {
-  std::vector<int> scores(GAME_COLS, Solver::INVALID_MOVE);
-  for (int col = 0; col < GAME_COLS; col++)
+  std::vector<int> scores(GameState::GAME_COLS, Solver::INVALID_MOVE);
+  for (int col = 0; col < GameState::GAME_COLS; col++)
     if (P.canPlay(col)) {
-      if(P.isWinningMove(col)) scores[col] = (GAME_ROWS * GAME_COLS + 1 - P.nbMoves()) / 2;
+      if(P.isWinningMove(col)) scores[col] = (GameState::GAME_ROWS * GameState::GAME_COLS + 1 - P.nbMoves()) / 2;
       else {
         GameState P2(P);
         P2.playCol(col);
@@ -139,13 +139,13 @@ std::vector<int> Solver::analyze(const GameState &P, bool weak) {
 
 // Constructor
 Solver::Solver() : nodeCount{0} {
-  for(int i = 0; i < GAME_COLS; i++) // initialize the column exploration order, starting with center columns
-    columnOrder[i] = GAME_COLS / 2 + (1 - 2 * (i % 2)) * (i + 1) / 2; // example for WIDTH=7: columnOrder = {3, 4, 2, 5, 1, 6, 0}
+  for(int i = 0; i < GameState::GAME_COLS; i++) // initialize the column exploration order, starting with center columns
+    columnOrder[i] = GameState::GAME_COLS / 2 + (1 - 2 * (i % 2)) * (i + 1) / 2; // example for WIDTH=7: columnOrder = {3, 4, 2, 5, 1, 6, 0}
 }
 
 std::vector<int> Solver::analyze_depth(const GameState& P, int max_depth) {
     auto scores = analyze(P);
-    int max_score = (GAME_COLS * GAME_ROWS - P.nbMoves()) / 2;
+    int max_score = (GameState::GAME_COLS * GameState::GAME_ROWS - P.nbMoves()) / 2;
     for (int i = 0; i < scores.size(); i++) {
         if (scores[i] < max_score - max_depth && scores[i] >= 0 || 
             scores[i] < 0 && scores[i] > -max_score + max_depth) {

@@ -21,11 +21,11 @@
 
 #include <iostream>
 #include <fstream>
-#include "../connect4_game.h"
+#include "connect4_game.h"
 #include "TranspositionTable.hpp"
 
+namespace AlphaZero {
 namespace Connect4 {
-namespace GameSolver {
 
 class OpeningBook {
   TableGetter<uint64_t, uint8_t> *T;

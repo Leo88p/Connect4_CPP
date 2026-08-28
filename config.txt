@@ -1,5 +1,5 @@
 # --- Run Settings ---
-run_name = connect4_exp_04
+run_name = connect4_exp_01
 device_str = cuda
 net_to_load =
 

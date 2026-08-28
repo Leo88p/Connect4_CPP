@@ -3,33 +3,33 @@
 #include <pybind11/numpy.h>
 #include <bit> // Required for std::countr_zero
 
-#include "connect4_game.h"
-#include "mcts_solver.h"
+#include "connect4/connect4_game.h"
+#include "connect4/Solver.hpp"
+#include "mcts.h"
 #include "model.h"
 #include "game_play.h"
 #include "neural_worker.h"
 
 namespace py = pybind11;
-using namespace Connect4;
-using namespace Connect4::GameSolver;
+using namespace AlphaZero;
 
 // Wrapper class for GameState to expose to Python
 class PyGameState {
 public:
     PyGameState() : state() {} // Default constructor creates an empty initial state
-    PyGameState(const GameState& s) : state(s) {}
+    PyGameState(const Connect4::GameState& s) : state(s) {}
 
     // Convert bitboard to a 2D list (6 rows x 7 cols) for Python visualization
     // 0 = empty, 1 = current player to move, 2 = opponent
     std::vector<std::vector<int>> to_list_representation() const {
-        std::vector<std::vector<int>> board(GAME_ROWS, std::vector<int>(GAME_COLS, 0));
+        std::vector<std::vector<int>> board(Connect4::GameState::GAME_ROWS, std::vector<int>(Connect4::GameState::GAME_COLS, 0));
         uint64_t our_pieces = state.current_position;
         uint64_t their_pieces = state.mask ^ state.current_position;
 
-        for (int col = 0; col < GAME_COLS; ++col) {
-            for (int row = 0; row < GAME_ROWS; ++row) {
-                int pos = col * (GAME_ROWS + 1) + row;
-                int visual_row = (GAME_ROWS - 1) - row; // Flip so row 0 is top of the board
+        for (int col = 0; col < Connect4::GameState::GAME_COLS; ++col) {
+            for (int row = 0; row < Connect4::GameState::GAME_ROWS; ++row) {
+                int pos = col * (Connect4::GameState::GAME_ROWS + 1) + row;
+                int visual_row = (Connect4::GameState::GAME_ROWS - 1) - row; // Flip so row 0 is top of the board
 
                 if (our_pieces & (1ULL << pos)) {
                     board[visual_row][col] = 1;
@@ -46,7 +46,7 @@ public:
         return PyGameState(); // Default constructor is the initial state
     }
 
-    GameState get_state() const { return state; }
+    Connect4::GameState get_state() const { return state; }
 
     // Helper to get valid moves as a list of ints for Python
     std::vector<int> get_possible_moves() const {
@@ -54,7 +54,7 @@ public:
         uint64_t possible = state.possible();
         while (possible) {
             uint64_t move = possible & -possible; // Isolate lowest set bit
-            moves.push_back(std::countr_zero(move) / (GAME_ROWS + 1));
+            moves.push_back(std::countr_zero(move) / (Connect4::GameState::GAME_ROWS + 1));
             possible ^= move; // Clear lowest set bit
         }
         return moves;
@@ -73,15 +73,14 @@ public:
     }
 
 private:
-    GameState state;
+    Connect4::GameState state;
 };
 
 // Wrapper for Neural Network
 class PyNet {
 public:
-    PyNet() : net(std::make_shared<Connect4NetImpl>()) {}
     PyNet(int blocks, int filters, const std::string& device_str = "cpu", float lr = 0.001f)
-        : net(std::make_shared<Connect4NetImpl>(blocks, filters)) {
+        : net(std::make_shared<AlphaZeroNetImpl>(blocks, filters, Connect4::GameState::GAME_COLS, Connect4::GameState::GAME_ROWS, Connect4::GameState::NUM_ACTIONS)) {
         torch::Device device(device_str);
         net->to(device);
         net->train();
@@ -95,7 +94,7 @@ public:
 
     // 2. INFERENCE CONSTRUCTOR (Loads weights & sets eval mode)
     PyNet(const std::string& path, const int blocks, const int filters, const std::string& device_str = "cpu")
-        : net(std::make_shared<Connect4NetImpl>(blocks, filters)) {
+        : net(std::make_shared<AlphaZeroNetImpl>(blocks, filters, Connect4::GameState::GAME_COLS, Connect4::GameState::GAME_ROWS, Connect4::GameState::NUM_ACTIONS)) {
         load(path, device_str);
         net->eval();
         torch::NoGradGuard no_grad;
@@ -161,7 +160,7 @@ public:
         return { logits_array, values_array };
     }
 
-    Connect4Net get_net() const { return net; }
+    AlphaZeroNet get_net() const { return net; }
 
     // 3. CORRECTED TRAINING STEP
     std::tuple<float, float, float> train_step(
@@ -240,7 +239,7 @@ public:
     }
 
 private:
-    Connect4Net net;
+    AlphaZeroNet net;
     std::unique_ptr<torch::optim::AdamW> optimizer_ = nullptr;
 };
 
@@ -248,20 +247,20 @@ class PyNeuralWorker {
 public:
     PyNeuralWorker(PyNet& net_wrapper, const std::string& device_str, int max_batch_size = 256) {
         torch::Device device(device_str);
-        Connect4Net net = net_wrapper.get_net();
-        worker_ = std::make_shared<Connect4::NeuralWorker>(net, device, max_batch_size);
+        AlphaZeroNet net = net_wrapper.get_net();
+        worker_ = std::make_shared<NeuralWorker<Connect4::GameState>>(net, device, max_batch_size);
     }
 
-    std::shared_ptr<Connect4::NeuralWorker> get() const { return worker_; }
+    std::shared_ptr<NeuralWorker<Connect4::GameState>> get() const { return worker_; }
 private:
-    std::shared_ptr<Connect4::NeuralWorker> worker_;
+    std::shared_ptr<NeuralWorker<Connect4::GameState>> worker_;
 };
 
 // Wrapper for MCTS
 class PyMCTS {
 public:
-    PyMCTS(float c_puct = 1.0f, float virtual_loss = 2.0f, int solver_depth = 5, std::string bookPath = "")
-        : mcts(c_puct, 0, 0, virtual_loss, solver_depth, bookPath) {
+    PyMCTS(float c_puct = 1.0f, float virtual_loss = 2.0f)
+        : mcts(c_puct, 0, 0, virtual_loss) {
         mcts.use_noise = false;
     }
 
@@ -275,9 +274,9 @@ public:
         // Fallback to internal worker if set_neural_worker wasn't called
         if (!shared_worker_) {
             torch::Device device(device_str);
-            Connect4Net net = net_wrapper.get_net();
+            AlphaZeroNet net = net_wrapper.get_net();
             if (!neural_worker_) {
-                neural_worker_ = std::make_unique<Connect4::NeuralWorker>(net, device, 256);
+                neural_worker_ = std::make_unique<NeuralWorker<Connect4::GameState>>(net, device, 256);
                 mcts.set_neural_worker(neural_worker_.get());
             }
         }
@@ -290,10 +289,10 @@ public:
 
         auto [probs, values] = mcts.get_policy_value(state.get_state(), tau);
 
-        std::vector<float> probs_vec(GAME_COLS);
-        std::vector<float> values_vec(GAME_COLS);
+        std::vector<float> probs_vec(Connect4::GameState::NUM_ACTIONS);
+        std::vector<float> values_vec(Connect4::GameState::NUM_ACTIONS);
 
-        for (int i = 0; i < GAME_COLS; ++i) {
+        for (int i = 0; i < Connect4::GameState::NUM_ACTIONS; ++i) {
             probs_vec[i] = probs[i];
             values_vec[i] = values[i];
         }
@@ -305,9 +304,9 @@ public:
     size_t size() const { return mcts.size(); }
 
 private:
-    MCTSSolver mcts;
-    std::unique_ptr<Connect4::NeuralWorker> neural_worker_ = nullptr;
-    std::shared_ptr<Connect4::NeuralWorker> shared_worker_ = nullptr; // New member
+    MCTS<Connect4::GameState> mcts;
+    std::unique_ptr<NeuralWorker<Connect4::GameState>> neural_worker_ = nullptr;
+    std::shared_ptr<NeuralWorker<Connect4::GameState>> shared_worker_ = nullptr; // New member
 };
 
 class PySolver {
@@ -326,7 +325,7 @@ public:
         return solver.analyze(state.get_state(), weak);
     }
 private:
-    Solver solver;
+    Connect4::Solver solver;
     bool weak;
 };
 
@@ -334,8 +333,8 @@ private:
 PYBIND11_MODULE(_C, m) {
     m.doc() = "Connect4 AlphaZero C++ core with high-performance bitboard simulation";
 
-    m.attr("GAME_ROWS") = GAME_ROWS;
-    m.attr("GAME_COLS") = GAME_COLS;
+    m.attr("GAME_ROWS") = Connect4::GameState::GAME_ROWS;
+    m.attr("GAME_COLS") = Connect4::GameState::GAME_COLS;
 
     py::class_<PyGameState>(m, "GameState")
         .def(py::init<>())
@@ -349,12 +348,12 @@ PYBIND11_MODULE(_C, m) {
         return self.get_state().key() == other.get_state().key();
             })
         .def_property_readonly("heights", [](const PyGameState& self) {
-        std::array<int, GAME_COLS> heights;
-        const GameState& state = self.get_state();
+        std::array<int, Connect4::GameState::GAME_COLS> heights;
+        const Connect4::GameState& state = self.get_state();
         uint64_t mask = state.mask;
-        for (int col = 0; col < GAME_COLS; ++col) {
+        for (int col = 0; col < Connect4::GameState::GAME_COLS; ++col) {
             // Extract the 7-bit chunk for this column (6 rows + 1 guard bit)
-            int shift = col * (GAME_ROWS + 1);
+            int shift = col * (Connect4::GameState::GAME_ROWS + 1);
             uint64_t col_mask = (mask >> shift) & 0x7F;
             // Trailing zeros perfectly equal the number of pieces in the column
             heights[col] = std::countr_zero(col_mask);
@@ -367,8 +366,8 @@ PYBIND11_MODULE(_C, m) {
             py::arg("net"), py::arg("device"), py::arg("max_batch_size") = 256);
 
     py::class_<PyMCTS>(m, "MCTS")
-        .def(py::init<float, float, int, std::string>(),
-            py::arg("c_puct") = 1.0f, py::arg("virtual_loss") = 2.0f, py::arg("solver_depth") = 5, py::arg("book_path"))
+        .def(py::init<float, float>(),
+            py::arg("c_puct") = 1.0f, py::arg("virtual_loss") = 2.0f)
         .def("set_neural_worker", &PyMCTS::set_neural_worker, py::arg("worker"))
         .def("search_batch", &PyMCTS::search_batch,
             py::call_guard<py::gil_scoped_release>(),
@@ -380,7 +379,6 @@ PYBIND11_MODULE(_C, m) {
         .def("size", &PyMCTS::size);
 
     py::class_<PyNet>(m, "Net")
-        .def(py::init<>())
         // Training Constructor
         .def(py::init<int, int, const std::string&, float>(),
             py::arg("blocks"), py::arg("filters"), py::arg("device") = "cpu", py::arg("lr") = 0.001f)
@@ -404,7 +402,7 @@ PYBIND11_MODULE(_C, m) {
 
     // make_move no longer needs the 'player' argument because the bitboard inherently knows whose turn it is!
     m.def("make_move", [](const PyGameState& state, int col) {
-        GameState new_state = state.get_state();
+        Connect4::GameState new_state = state.get_state();
         bool won = new_state.isWinningMove(col);
         new_state.playCol(col); // playCol automatically swaps current_position and mask
         return std::make_pair(PyGameState(new_state), won);

@@ -7,7 +7,7 @@
 #include <signal.h>
 #include <torch/torch.h>
 
-namespace Connect4 {
+namespace AlphaZero {
     // --- Helper Functions ---
 
 // Trim whitespace from both ends of a string
@@ -60,6 +60,8 @@ namespace Connect4 {
         float c_discount = 0.995f;
         float c_loss_policy = 1;
         float c_loss_value = 1;
+
+        std::string game = "connect4";
 
         void loadFromFile(const std::string& filename);
     };

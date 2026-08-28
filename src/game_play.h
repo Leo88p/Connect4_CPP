@@ -3,22 +3,140 @@
 #include <optional>
 #include <tuple>
 #include <array>
-#include "mcts_solver.h"
+#include "mcts.h"
 
-namespace Connect4 {
+namespace AlphaZero {
 
-    using ReplayBuffer = std::deque<std::tuple<GameState, Player, std::array<float, GAME_COLS>, float>>;
+    template <typename GameState>
+    using ReplayEntry = std::tuple<GameState, Player, std::array<float, GameState::NUM_ACTIONS>, float>;
 
+    template <typename GameState>
+    using ReplayBuffer = std::deque<ReplayEntry<GameState>>;
     // Play game function
+    template<typename GameState>
+    static GameState flip_state_horizontally(const GameState& s) {
+        GameState flipped;
+        flipped.moves = s.moves;
+
+        uint64_t new_current = 0;
+        uint64_t new_mask = 0;
+
+        for (int col = 0; col < GameState::GAME_COLS; ++col) {
+            int src_col = 6 - col;
+            int shift = src_col * (GameState::GAME_ROWS + 1); // 7 bits per column
+
+            // Extract exactly 7 bits (0x7F = 1111111 in binary)
+            uint64_t col_bits_current = (s.current_position >> shift) & 0x7F;
+            uint64_t col_bits_mask = (s.mask >> shift) & 0x7F;
+
+            // Place them in the mirrored column position
+            new_current |= (col_bits_current << (col * (GameState::GAME_ROWS + 1)));
+            new_mask |= (col_bits_mask << (col * (GameState::GAME_ROWS + 1)));
+        }
+
+        flipped.current_position = new_current;
+        flipped.mask = new_mask;
+        return flipped;
+    }
+
+    template<typename GameState>
     std::pair<float, int> play_game(
-        MCTS& mcts_store,
-        std::vector<ReplayBuffer::value_type>* local_buffer,
-        Connect4Net& net1,
-        Connect4Net& net2,
+        MCTS<GameState>& mcts_store,
+        std::vector<typename ReplayBuffer<GameState>::value_type>* local_buffer,
+        AlphaZeroNet& net1,
+        AlphaZeroNet& net2,
         int steps_before_tau_0,
         int mcts_searches,
         int mcts_batch_size,
         float c_discount,
-        const torch::Device& device);
+        const torch::Device& device) {
+
+        // Default constructor creates a clean, empty initial state
+        GameState state;
+
+        int cur_player_int = 0;
+        Player cur_player = Player::BLACK;
+        int step = 0;
+        float tau = steps_before_tau_0 > 0 ? 1.0f : 0.0f;
+
+        // PMR OPTIMIZATION: Stack-allocated monotonic buffer for game history.
+        // Connect 4 max moves is 42. 4096 bytes is more than enough to avoid ANY heap allocation.
+        alignas(64) std::byte game_history_buffer[4096];
+        std::pmr::monotonic_buffer_resource gh_mbr{ game_history_buffer, sizeof(game_history_buffer), std::pmr::new_delete_resource() };
+        std::pmr::polymorphic_allocator<void> gh_alloc(&gh_mbr);
+        std::pmr::vector<std::tuple<GameState, Player, std::array<float, GameState::NUM_ACTIONS>>> game_history{ gh_alloc };
+
+        float result = std::numeric_limits<float>::quiet_NaN();
+        float net1_result = std::numeric_limits<float>::quiet_NaN();
+        thread_local std::mt19937 gen(std::random_device{}());
+
+        while (std::isnan(result)) {
+            if (cur_player_int < 0 || cur_player_int > 1) {
+                throw std::runtime_error("Invalid player index for MCTS stores");
+            }
+
+            auto mcts = &mcts_store;
+            mcts->search_batch(mcts_searches, mcts_batch_size, state, cur_player);
+
+            auto [probs, _] = mcts->get_policy_value(state, tau);
+            // History always records tau=1.0 policy for training targets
+            auto [h_probs, __] = mcts->get_policy_value(state, 1.0f);
+            game_history.emplace_back(state, cur_player, h_probs);
+
+            std::vector<float> probs_vec(probs.begin(), probs.end());
+            std::discrete_distribution<int> dist(probs_vec.begin(), probs_vec.end());
+            int action = dist(gen);
+
+            // Check win BEFORE playing the move, using native bitboard logic
+            bool won = state.isWinningMove(action);
+            state.playCol(action);
+
+            if (won) {
+                result = 1.0f;
+                net1_result = (cur_player_int == 0) ? 1.0f : -1.0f;
+                break;
+            }
+
+            cur_player_int = 1 - cur_player_int;
+            cur_player = static_cast<Player>(cur_player_int);
+
+            // Check for draw (board is full)
+            if (state.possible() == 0) {
+                result = 0.0f;
+                net1_result = 0.0f;
+                break;
+            }
+
+            step++;
+            if (step >= steps_before_tau_0) {
+                tau = 0.0f;
+            }
+        }
+
+        // Data Augmentation: Save original and horizontally flipped states
+        if (local_buffer) {
+            float current_result = result;
+            for (auto it = game_history.rbegin(); it != game_history.rend(); ++it) {
+                const auto& [s, p, pr] = *it;
+                // 1. Save original state
+                local_buffer->emplace_back(std::make_tuple(s, p, pr, current_result));
+
+                // 2. Generate and save flipped state
+                GameState flipped = flip_state_horizontally(s);
+
+                std::array<float, GameState::NUM_ACTIONS> flipped_probs;
+                for (int i = 0; i < GameState::NUM_ACTIONS; ++i) {
+                    flipped_probs[i] = pr[6 - i];
+                }
+
+                // Note: The perspective (player 'p') remains the same, but the board is mirrored.
+                // The result from the perspective of the flipped state's player is inverted.
+                local_buffer->emplace_back(std::make_tuple(flipped, p, flipped_probs, current_result));
+
+                current_result = -current_result * c_discount;
+            }
+        }
+        return { net1_result, step };
+    }
 
 } // namespace Connect4

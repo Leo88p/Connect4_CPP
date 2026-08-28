@@ -19,10 +19,10 @@
 #ifndef MOVE_SORTER_HPP
 #define MOVE_SORTER_HPP
 
-#include "../connect4_game.h"
+#include "connect4_game.h"
 
+namespace AlphaZero {
 namespace Connect4 {
-namespace GameSolver {
 
 /**
  * This class helps sorting the next moves
@@ -82,7 +82,7 @@ class MoveSorter {
   struct {
     uint64_t move;
     int score;
-  } entries[GAME_COLS];
+  } entries[GameState::GAME_COLS];
 };
 
 } // namespace Connect4

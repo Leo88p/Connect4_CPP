@@ -35,27 +35,28 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(pybind11)
 
 # --- Source Files ---
-set(GAME_LOGIC_SOURCES 
-    "src/connect4_game.h" 
-    "src/game_play.h"
+set(ALPHAZERO_SOURCES 
     "src/mcts.h"
     "src/model.h"
     "src/neural_worker.h"
     "src/utils.h"
-    "src/game_play.cpp"
-    "src/mcts.cpp"
     "src/model.cpp"
-    "src/mcts_solver.cpp"
-    "src/mcts_solver.h"
-    "src/solver/MoveSorter.hpp"
-    "src/solver/OpeningBook.hpp"
-    "src/solver/Solver.hpp"
-    "src/solver/Solver.cpp"
-    "src/solver/TranspositionTable.hpp"
+    "src/config.h"
+    "src/player.h"
 )
 # --- Pascal Pons' Solver ---
-set(GAME_SOLVER_SOURCES
-    
+set(PYBIND_SOURCES
+    "src/connect4/MoveSorter.hpp"
+    "src/connect4/OpeningBook.hpp"
+    "src/connect4/Solver.hpp"
+    "src/connect4/Solver.cpp"
+    "src/connect4/TranspositionTable.hpp"
+)
+set(TRAINING_SOURCES
+    "src/game_play.h"
+)
+set(CONNECT4_SOURCES
+    "src/connect4/connect4_game.h"
 )
 
 # -------------------------------------------------------------
@@ -108,11 +109,13 @@ function(copy_target_dlls target_name)
 endfunction()
 
 # -------------------------------------------------------------
-# 1. Target: Main Application
+# 1. Target: Connect4 Application
 # -------------------------------------------------------------
 add_executable(Connect4AlphaZero 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/training_loop.cpp" 
-    ${GAME_LOGIC_SOURCES}
+    ${ALPHAZERO_SOURCES}
+    ${CONNECT4_SOURCES}
+    ${TRAINING_SOURCES}
 )
 
 target_link_libraries(Connect4AlphaZero PRIVATE 
@@ -125,7 +128,7 @@ endif()
 
 # Separate output directory for the main app
 set_target_properties(Connect4AlphaZero PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/main"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/connect4"
 )
 
 # Apply the DLL copy logic to the main app
@@ -133,7 +136,7 @@ copy_target_dlls(Connect4AlphaZero)
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/config.txt"
-    "${CMAKE_BINARY_DIR}/bin/main/config.txt"
+    "${CMAKE_BINARY_DIR}/bin/connect4/config.txt"
     COPYONLY
 )
 
@@ -146,8 +149,9 @@ include(Catch)
 
 add_executable(Connect4Tests 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/test_connect4.cpp" 
-    ${GAME_LOGIC_SOURCES}
-    ${GAME_SOLVER_SOURCES}
+    ${ALPHAZERO_SOURCES}
+    ${CONNECT4_SOURCES}
+    ${PYBIND_SOURCES}
 )
 
 target_link_libraries(Connect4Tests PRIVATE 
@@ -180,8 +184,9 @@ catch_discover_tests(Connect4Tests
 # extension suffix (.pyd on Windows, .so on Linux)
 pybind11_add_module(_C 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/python_bindings.cpp"
-    ${GAME_LOGIC_SOURCES}
-    ${GAME_SOLVER_SOURCES}
+    ${ALPHAZERO_SOURCES}
+    ${CONNECT4_SOURCES}
+    ${PYBIND_SOURCES}
 )
 
 target_link_libraries(_C PRIVATE 

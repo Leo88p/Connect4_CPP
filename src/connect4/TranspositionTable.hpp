@@ -21,8 +21,8 @@
 
 #include <cstring>
 
+namespace AlphaZero {
 namespace Connect4 {
-namespace GameSolver {
 
 /**
  * util functions to compute next prime at compile time

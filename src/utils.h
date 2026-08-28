@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <numeric>
 
-namespace Connect4 {
+namespace AlphaZero {
 
     class CSVLogger {
     public:

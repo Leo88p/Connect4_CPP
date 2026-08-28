@@ -21,20 +21,20 @@
 
 #include <vector>
 #include <string>
-#include "../connect4_game.h"
+#include "connect4_game.h"
 #include "TranspositionTable.hpp"
 #include "OpeningBook.hpp"
 
+namespace AlphaZero {
 namespace Connect4 {
-namespace GameSolver {
 
 class Solver {
  private:
   static constexpr int TABLE_SIZE = 24; // store 2^TABLE_SIZE elements in the transpositiontbale
-  TranspositionTable < uint_t < GAME_COLS*(GAME_ROWS + 1) - TABLE_SIZE >, uint64_t, uint8_t, TABLE_SIZE > transTable;
-  OpeningBook book{GAME_COLS, GAME_ROWS}; // opening book
+  TranspositionTable < uint_t < GameState::GAME_COLS*(GameState::GAME_ROWS + 1) - TABLE_SIZE >, uint64_t, uint8_t, TABLE_SIZE > transTable;
+  OpeningBook book{ GameState::GAME_COLS, GameState::GAME_ROWS}; // opening book
   unsigned long long nodeCount; // counter of explored nodes.
-  int columnOrder[GAME_COLS]; // column exploration order
+  int columnOrder[GameState::GAME_COLS]; // column exploration order
 
   /**
    * Reccursively score connect 4 position using negamax variant of alpha-beta algorithm.

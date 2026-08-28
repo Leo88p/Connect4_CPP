@@ -12,22 +12,23 @@
 #include <future>
 #include <array>
 #include <cstring>  // for std::memcpy
-#include "connect4_game.h"
 #include "model.h"
 
 
-namespace Connect4 {
+namespace AlphaZero {
 
+    template<typename GameState>
     struct NeuralQuery {
         GameState state;
         Player player;
-        std::promise<std::pair<std::array<float, GAME_COLS>, float>> promise;
+        std::promise<std::pair<std::array<float, GameState::NUM_ACTIONS>, float>> promise;
     };
+    template<typename GameState>
     class NeuralWorker {
-        std::queue<NeuralQuery> queue_;
+        std::queue<NeuralQuery<GameState>> queue_;
         std::mutex mutex_;
         std::condition_variable cv_;
-        Connect4Net net_;
+        AlphaZeroNet net_;
         torch::Device device_;
         std::thread worker_;
         std::atomic<bool> running_{ true };
@@ -42,7 +43,7 @@ namespace Connect4 {
         at::cuda::CUDAEvent sync_event_;                                  // Has default ctor
 
     public:
-        NeuralWorker(Connect4Net net, torch::Device device, int batch_size = 256)
+        NeuralWorker(AlphaZeroNet net, torch::Device device, int batch_size = 256)
             : net_(std::move(net)), device_(device), batch_size_(batch_size) {
 
             net_->eval();
@@ -53,18 +54,18 @@ namespace Connect4 {
 
                 // 1. PINNED CPU buffer (zero-copy async H2D compatible)
                 cpu_staging_buffer_ = torch::zeros(
-                    { batch_size_, 4, GAME_ROWS, GAME_COLS },
+                    { batch_size_, 4, GameState::GAME_ROWS, GameState::GAME_COLS },
                     torch::TensorOptions().dtype(torch::kFloat32).pinned_memory(true)
                 );
 
                 // 2. GPU buffer for inference
                 gpu_input_buffer_ = torch::empty(
-                    { batch_size_, 4, GAME_ROWS, GAME_COLS },
+                    { batch_size_, 4, GameState::GAME_ROWS, GameState::GAME_COLS },
                     torch::TensorOptions().dtype(torch::kFloat32).device(device_)
                 );
 
                 // 3. Pinned host buffers for D2H results
-                pinned_probs_host_ = torch::empty({ batch_size_, GAME_COLS },
+                pinned_probs_host_ = torch::empty({ batch_size_, GameState::NUM_ACTIONS },
                     torch::TensorOptions().dtype(torch::kFloat32).pinned_memory(true));
                 pinned_values_host_ = torch::empty({ batch_size_, 1 },
                     torch::TensorOptions().dtype(torch::kFloat32).pinned_memory(true));
@@ -73,7 +74,7 @@ namespace Connect4 {
             worker_ = std::thread([this]() { worker_loop(); });
         }
 
-        std::future<std::pair<std::array<float, GAME_COLS>, float>>
+        std::future<std::pair<std::array<float, GameState::NUM_ACTIONS>, float>>
             submit_query(const GameState& state, Player player) {
             NeuralQuery q{ state, player, {} };
             auto future = q.promise.get_future();
@@ -86,7 +87,7 @@ namespace Connect4 {
         }
 
         void worker_loop() {
-            std::vector<NeuralQuery> batch;
+            std::vector<NeuralQuery<GameState>> batch;
             batch.reserve(batch_size_);
 
             // CPU-side staging buffers for input encoding (avoid repeated allocs)
@@ -164,7 +165,7 @@ namespace Connect4 {
                     // 4. Async Device-to-Host copy (ONLY copy actual_batch results, ignoring padded dummies)
                     cudaMemcpyAsync(pinned_probs_host_.data_ptr<float>(),
                         probs_gpu.data_ptr<float>(),
-                        actual_batch * GAME_COLS * sizeof(float),
+                        actual_batch * GameState::NUM_ACTIONS * sizeof(float),
                         cudaMemcpyDeviceToHost, stream_.stream());
 
                     cudaMemcpyAsync(pinned_values_host_.data_ptr<float>(),
@@ -181,8 +182,8 @@ namespace Connect4 {
                     const float* values_ptr = pinned_values_host_.data_ptr<float>();
 
                     for (size_t i = 0; i < actual_batch; ++i) {
-                        std::array<float, GAME_COLS> probs;
-                        std::memcpy(probs.data(), probs_ptr + i * GAME_COLS, GAME_COLS * sizeof(float));
+                        std::array<float, GameState::NUM_ACTIONS> probs;
+                        std::memcpy(probs.data(), probs_ptr + i * GameState::NUM_ACTIONS, GameState::NUM_ACTIONS * sizeof(float));
                         batch[i].promise.set_value({ probs, values_ptr[i] });
                     }
                 }
