@@ -12,10 +12,10 @@ For Windows
 ```powershell
 cd cpp
 cmake -B build -G "Ninja Multi-Config" -DLIBTORCH_DIR="path/to/libtorch" -DPython_EXECUTABLE="path/to/python311"
-cmake --build build
+cmake --build build --config Release
 cd ../python
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install . --extra-index-url https://download.pytorch.org/whl/cu130 --config-setting=cmake.define.LIBTORCH_DIR="path/to/libtorch" --config-setting=cmake.define.Python_EXECUTABLE="path/to/python311"
 deactivate
 ```
 ## Throughput analysis
