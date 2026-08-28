@@ -1,7 +1,7 @@
 # AlphaZero implementation for Connect 4
 This is an implementation of AlphaZero for Connect 4 on C++. Training process was optimized for GTX 1650. Project also includes python bindings for convinient testing of models using python.
 ## Credits
-[Pascal Pons](https://github.com/PascalPons/connect4) for optimized connect4 game model and perfect solver. 
+[Pascal Pons](https://github.com/PascalPons/connect4) for optimized connect4 game model and perfect solver.   
 [Deep Reinforcement Learning Hands On](https://github.com/PacktPublishing/Deep-Reinforcement-Learning-Hands-On-Third-Edition/tree/main/Chapter20) for python implementation of AlphaGo.
 ## Dependencies
 * libtorch 2.9.1+cu130
