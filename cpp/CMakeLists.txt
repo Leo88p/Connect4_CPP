@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Connect4_CPP LANGUAGES CXX)
+project(AlphaZero_CPP LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
@@ -111,32 +111,32 @@ endfunction()
 # -------------------------------------------------------------
 # 1. Target: Connect4 Application
 # -------------------------------------------------------------
-add_executable(Connect4AlphaZero 
+add_executable(AlphaZero 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/training_loop.cpp" 
     ${ALPHAZERO_SOURCES}
     ${CONNECT4_SOURCES}
     ${TRAINING_SOURCES}
 )
 
-target_link_libraries(Connect4AlphaZero PRIVATE 
+target_link_libraries(AlphaZero PRIVATE 
     ${TORCH_LIBRARIES} 
 )
 
 if(MSVC)
-    target_compile_options(Connect4AlphaZero PRIVATE ${TORCH_CXX_FLAGS})
+    target_compile_options(AlphaZero PRIVATE ${TORCH_CXX_FLAGS})
 endif()
 
 # Separate output directory for the main app
-set_target_properties(Connect4AlphaZero PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/connect4"
+set_target_properties(AlphaZero PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/main"
 )
 
 # Apply the DLL copy logic to the main app
-copy_target_dlls(Connect4AlphaZero)
+copy_target_dlls(AlphaZero)
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/config.txt"
-    "${CMAKE_BINARY_DIR}/bin/connect4/config.txt"
+    "${CMAKE_BINARY_DIR}/bin/main/config.txt"
     COPYONLY
 )
 
@@ -147,33 +147,33 @@ enable_testing()
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 include(Catch)
 
-add_executable(Connect4Tests 
+add_executable(Tests 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/test_connect4.cpp" 
     ${ALPHAZERO_SOURCES}
     ${CONNECT4_SOURCES}
     ${PYBIND_SOURCES}
 )
 
-target_link_libraries(Connect4Tests PRIVATE 
+target_link_libraries(Tests PRIVATE 
     ${TORCH_LIBRARIES} 
     Catch2::Catch2WithMain
 )
 
 if(MSVC)
-    target_compile_options(Connect4Tests PRIVATE ${TORCH_CXX_FLAGS})
+    target_compile_options(Tests PRIVATE ${TORCH_CXX_FLAGS})
 endif()
 
 # Separate output directory for tests
-set_target_properties(Connect4Tests PROPERTIES
+set_target_properties(Tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/tests"
 )
 
 # IMPORTANT: Copy DLLs BEFORE catch_discover_tests. Catch2 runs the executable 
 # at build time to discover tests, and it needs the DLLs to be present to run!
-copy_target_dlls(Connect4Tests)
+copy_target_dlls(Tests)
 
 # Register tests with CTest
-catch_discover_tests(Connect4Tests
+catch_discover_tests(Tests
     TEST_SPECIFIC_ENV "PATH=${LIBTORCH_DIR}/lib;$ENV{PATH}"
 )
 
@@ -200,12 +200,12 @@ endif()
 # Separate output directory for python bindings
 # On Windows, MODULE libraries (like .pyd) are treated as RUNTIME artifacts by CMake
 set_target_properties(_C  PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/connect4_core"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/connect4_core"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/alphaZero_core"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/alphaZero_core"
 )
 
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/__init__.py.in"
-    "${CMAKE_BINARY_DIR}/bin/connect4_core/__init__.py"
+    "${CMAKE_BINARY_DIR}/bin/alphaZero_core/__init__.py"
     COPYONLY
 )
