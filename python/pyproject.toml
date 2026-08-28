@@ -1,0 +1,22 @@
+[build-system]
+requires = ["scikit-build-core>=0.9.0", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "alphaZero_core"
+version = "0.1.0"
+description = "Connect4 AlphaZero C++ core"
+# Put your dependencies here!
+dependencies = [
+    "numpy",
+    "tqdm",
+    # For custom PyTorch indexes, we list the base package. 
+    # The user will install with: pip install . --extra-index-url https://download.pytorch.org/whl/cu130
+    "torch==2.9.1",
+    "torchvision",
+    "torchaudio"
+]
+
+[tool.scikit-build]
+cmake.source-dir = "../cpp"
+cmake.build-type = "Release"

@@ -19,7 +19,7 @@ mono_crash.*
 
 # Build results
 [Dd]ebug/
-ToPython/
+build/
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/

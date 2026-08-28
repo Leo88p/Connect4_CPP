@@ -1,4 +1,4 @@
-# __init__.py.in
+# __init__.py
 try:
     import torch
 except ImportError:

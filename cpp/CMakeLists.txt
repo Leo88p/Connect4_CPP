@@ -178,10 +178,8 @@ catch_discover_tests(Tests
 )
 
 # -------------------------------------------------------------
-# 3. Target: Python Bindings (connect4_core)
+# 3. Target: Python Bindings (alphaZero_core)
 # -------------------------------------------------------------
-# pybind11_add_module automatically handles Python linking and sets the correct 
-# extension suffix (.pyd on Windows, .so on Linux)
 pybind11_add_module(_C 
     "${CMAKE_CURRENT_SOURCE_DIR}/src/python_bindings.cpp"
     ${ALPHAZERO_SOURCES}
@@ -197,15 +195,10 @@ if(MSVC)
     target_compile_options(_C PRIVATE ${TORCH_CXX_FLAGS})
 endif()
 
-# Separate output directory for python bindings
-# On Windows, MODULE libraries (like .pyd) are treated as RUNTIME artifacts by CMake
-set_target_properties(_C  PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/alphaZero_core"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/alphaZero_core"
-)
+# 1. Install the compiled C++ extension (_C.pyd on Windows, _C.so on Linux)
+# DESTINATION "alphaZero_core" means it will go into the alphaZero_core/ folder in the Python package
+install(TARGETS _C LIBRARY DESTINATION alphaZero_core)
 
-configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/__init__.py.in"
-    "${CMAKE_BINARY_DIR}/bin/alphaZero_core/__init__.py"
-    COPYONLY
-)
+# 2. Install the Python __init__.py file into the same folder
+# (See explanation below on where to put this file)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/__init__.py" DESTINATION alphaZero_core)

@@ -2,16 +2,14 @@ import argparse
 import concurrent.futures
 import os
 import csv
-import sys
 import numpy as np
 from tqdm import tqdm
-sys.path.append(r"..\..\cpp\out\build\x64-Release\bin")
 import alphaZero_core
 
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate Connect4 models against themselves on 49 openings")
-    parser.add_argument("--folder", default = r"..\..\cpp\out\build\x64-Release\bin\main\saves\connect4_exp_01", help="Path to folder containing model checkpoints")
+    parser.add_argument("--folder", default = r"saves", help="Path to folder containing model checkpoints")
     parser.add_argument("--start", type=int, required=True, help="Starting checkpoint index (inclusive)")
     parser.add_argument("--end", type=int, required=True, help="Ending checkpoint index (inclusive)")
     parser.add_argument("--device", default="cuda", help="Device (cpu/cuda)")
